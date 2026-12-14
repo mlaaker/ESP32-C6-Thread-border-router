@@ -16,6 +16,9 @@
 #include <string.h>
 
 #include "sdkconfig.h"
+#include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_check.h"
 #include "esp_coexist.h"
 #include "esp_err.h"
@@ -94,8 +97,32 @@ static void ot_br_init_and_resume(void *ctx)
 }
 #endif
 
+// The XIAO ESP32-C6 routes its radio through an FM8625H RF switch. GPIO3 powers the switch
+// (LOW = on) and GPIO14 picks the antenna (LOW = on-board ceramic, HIGH = U.FL). ESP-IDF does not
+// drive these, so without this the switch stays unpowered and the radio only leaks through it,
+// which weakens both Wi-Fi and Thread.
+#define XIAO_RF_SWITCH_POWER_PIN GPIO_NUM_3
+#define XIAO_RF_ANTENNA_SELECT_PIN GPIO_NUM_14
+static void xiao_rf_switch_init(void)
+{
+    gpio_config_t rf_pins = {
+        .pin_bit_mask = BIT64(XIAO_RF_SWITCH_POWER_PIN) | BIT64(XIAO_RF_ANTENNA_SELECT_PIN),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&rf_pins));
+    gpio_set_level(XIAO_RF_SWITCH_POWER_PIN, 0);   // power the RF switch
+    gpio_set_level(XIAO_RF_ANTENNA_SELECT_PIN, 0); // on-board ceramic antenna
+    vTaskDelay(pdMS_TO_TICKS(100));
+    ESP_LOGI(TAG, "XIAO RF switch powered, on-board antenna selected");
+}
+
 void app_main(void)
 {
+    xiao_rf_switch_init();
+
     // Used eventfds:
     // * netif
     // * task queue
